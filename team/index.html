@@ -46,28 +46,47 @@
     });
   }
 
+  async function readAddress(source, fromRepo = false) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6500);
+    try {
+      const response = await fetch(source, {
+        cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal
+      });
+      if (!response.ok) throw new Error();
+      const text = fromRepo ? atob((await response.json()).content) : await response.text();
+      const origin = text.trim();
+      if (!allowed.test(origin)) throw new Error();
+      return origin;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   async function connect() {
     clearTimeout(timer);
     retry.hidden = true;
     statusText.textContent = '正在连接团队操作页…';
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
+    let origin;
     try {
-      const response = await fetch('./origin.txt?t=' + Date.now(), {
-        cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal
-      });
-      if (!response.ok) throw new Error();
-      const origin = (await response.text()).trim();
-      if (!allowed.test(origin)) throw new Error();
-      await checkRoute(origin);
+      try {
+        origin = await readAddress('./origin.txt?t=' + Date.now());
+        await checkRoute(origin);
+      } catch {
+        // A commit may already be available while Pages is still rebuilding.
+        const latest = await readAddress(
+          'https://api.github.com/repos/lang-zhu-feng/smart-pillbox/contents/team/origin.txt?ref=gh-pages', true
+        );
+        if (latest === origin) throw new Error();
+        await checkRoute(latest);
+        origin = latest;
+      }
       statusText.textContent = '连接成功，正在打开登录页…';
       location.replace(origin + '/preview');
     } catch {
       statusText.textContent = '暂时连不上药盒服务，10 秒后自动重连。请保持此页打开。';
       retry.hidden = false;
       timer = setTimeout(connect, 10000);
-    } finally {
-      clearTimeout(timeout);
     }
   }
   retry.addEventListener('click', connect);
